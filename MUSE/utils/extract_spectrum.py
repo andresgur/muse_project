@@ -11,12 +11,38 @@ from mpdaf.sdetect import compute_optimal_spectrum
 import argparse
 import os
 import sys
+from shutil import copy
 import matplotlib.pyplot as plt
 import muse_utils as mu
 import logging
 import mpdaf.MUSE.PSF as psf
 import numpy as np
 from regions import Regions
+
+
+def energy_fraction(value):
+    """Return a float constrained to the inclusive range from 0 to 1."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError("e_fraction must be a number between 0 and 1") from None
+
+    if not 0.0 <= value <= 1.0:
+        raise argparse.ArgumentTypeError("e_fraction must be between 0 and 1")
+    return value
+
+
+def add_extraction_metadata(output, region_file, background_file, extraction_mode, e_fraction):
+    """Add the extraction provenance to an output FITS primary header."""
+    header = output.primary_header
+    header["REGION"] = (os.path.basename(region_file), "Source region file")
+    header["E_FRACTION"] = (e_fraction, "Enclosed energy fraction")
+    header["MODE"] = (extraction_mode, "Spectrum extraction mode")
+
+    if background_file is not None:
+        header["BACKGROUND"] = (os.path.basename(background_file), "Background region file")
+    elif "BACKGROUND" in header:
+        del header["BACKGROUND"]
 
 
 def extract_spectrum(cube, reg_file, extraction_mode="sum"):
@@ -130,7 +156,7 @@ def extract_spectrum(cube, reg_file, extraction_mode="sum"):
             logger.info("Extraction radius determining energy fraction of %.1f is %.1f arcsec" % (e_fraction, radius))
             figure_comparison, axes = plt.subplots(nrows=1, ncols=2, figsize=(16.0, 10.0), subplot_kw={'projection': white_light_image.wcs.wcs},
                                                    gridspec_kw={'wspace': 0, 'hspace': 0}, sharex=True)
-            figure_comparison.suptitle(t="Extraction region for region %i" % reg_index)
+            figure_comparison.suptitle(t=f"Extraction region for {reg_file}")
             moffat_ax = axes[1]
 
             # we need one region for each plot
@@ -196,7 +222,8 @@ ap.add_argument("-r", "--region", nargs=1, help="Region file with the region to 
 ap.add_argument("-b", "--background", nargs="?", help="Background region", type=str, default=None)
 ap.add_argument("-o", "--outdir", nargs='?', help="Name of the output directory", default="subcubes", type=str)
 ap.add_argument("--psf", help='Fits file containing the FWHM as a function of wavelength', type=str, nargs='?', default=None)
-ap.add_argument("--e_fraction", help='Energy fraction to be enclosed in the extraction region', type=float, nargs='?', default=0.5)
+ap.add_argument("-e", "--e_fraction", help='Energy fraction to be enclosed in the extraction region (only used in sum and psf modes). Must be between 0 and 1. Default 1.0. The spectrum fluxes are corrected for the finite aperture if e_fraction < 1.0', 
+                type=energy_fraction, nargs='?', default=1.0)
 ap.add_argument("-m", "--mode", choices=["sum", "mean", "psf", "individual"], default="sum", help="Default: sum")
 ap.add_argument("--ext", help='Extension to read from the PSF fits file', type=int, nargs='?', default=2)
 
@@ -253,6 +280,9 @@ for cubefile in muse_cubes:
     # create white light image
     if white_light_image is None:
         white_light_image = source_subcube.sum(axis=0)
+        add_extraction_metadata(
+            white_light_image, region_file, args.background, extraction_mode, e_fraction
+        )
         white_light_image.write("%s/%s%s_img.fits" % (outdir, outcubename, outname))
         logger.info("Number of pixels used in the extraction region: %d" %np.ma.count(white_light_image.data))
 
@@ -260,28 +290,61 @@ for cubefile in muse_cubes:
     #source_subcube.write("%s/%s%s_subcube.fits" % (outdir, outcubename, outname))
 
     # background region is present, subtract it from the source spectrum
-    if args.background is not None and extraction_mode!="individual":
-        back_spe, bkg_subcube = extract_spectrum(cube, args.background, extraction_mode)
+    if args.background is not None:
+        if extraction_mode =='individual':
+            background_extraction_mode = 'mean' # for individual extraction, we use mean background
+        else:
+            background_extraction_mode = extraction_mode
+        
+        back_spe, bkg_subcube = extract_spectrum(cube, args.background, background_extraction_mode)
         bkg_subcube_wl = bkg_subcube.sum(axis=0)
+        add_extraction_metadata(
+            bkg_subcube_wl, region_file, args.background, extraction_mode, e_fraction
+        )
         bkg_subcube_wl.write("%s/%s%s_bkgimg.fits" % (outdir, outcubename, outname))
         # free memory
         del(bkg_subcube)
         del (bkg_subcube_wl)
+        add_extraction_metadata(
+            back_spe, region_file, args.background, extraction_mode, e_fraction
+        )
         back_spe.write("%s/%s%s_bkgspec.fits" % (outdir, outcubename, outname))
-        if extraction_mode == "sum":
-            logger.info("Subtracting scaled background...")
-            bkg_reg = Regions.read(args.background, format="ds9")[0]
-            bkg_area = mu.region_to_aperture(bkg_reg, cube.wcs.wcs).area
-            source_reg = Regions.read(region_file, format="ds9")[0]
-            source_area = mu.region_to_aperture(source_reg, cube.wcs.wcs).area
-            back_spe *= source_area / bkg_area
-        
-            corrected_spe = source_spe - back_spe
+        if extraction_mode == "sum" or extraction_mode=='mean':
+            if extraction_mode=='sum':
+                logger.info("Subtracting scaled background...")
+                bkg_reg = Regions.read(args.background, format="ds9")[0]
+                bkg_area = mu.region_to_aperture(bkg_reg, cube.wcs.wcs).area
+                source_reg = Regions.read(region_file, format="ds9")[0]
+                source_area = mu.region_to_aperture(source_reg, cube.wcs.wcs).area
+                # rescale background by areas and apply EER        
+                corrected_spe = (source_spe -  source_area / bkg_area * back_spe) / e_fraction
+            elif extraction_mode =='mean':
+            # no correction for finite aperture since we are interested in the mean, also the background is already scaled by area since we get the mean background
+                corrected_spe = (source_spe -  back_spe)
+            add_extraction_metadata(
+                corrected_spe, region_file, args.background, extraction_mode, e_fraction
+            )
             corrected_spe.write("%s/%s%s_source_subspec.fits" % (outdir, outcubename, outname))
-        plt.figure()
-        corrected_spe.info()
-        corrected_spe.plot(title="Extracted spectrum for region %s, subtracted background from %s" % (region_file, args.background))
-        plt.savefig("%s/%s%s_source_sub_spe.png" % ((outdir, outcubename, outname)))
+            plt.figure()
+            corrected_spe.info()
+            corrected_spe.plot(title="Extracted spectrum for region %s, subtracted background from %s" % (region_file, args.background))
+            plt.savefig("%s/%s%s_source_sub_spe.png" % ((outdir, outcubename, outname)))
+        elif extraction_mode == 'individual':
+            # no correction for e_fraction here since they are from individual pixels
+            for i in range(len(source_spe)):
+                corrected_spe = source_spe[i] - back_spe
+                add_extraction_metadata(
+                    corrected_spe, region_file, args.background, extraction_mode, e_fraction
+                )
+                corrected_spe.write("%s/%s%s_source_subspec_%d.fits" % (outdir, outcubename, outname, i))
+        elif extraction_mode == 'psf':
+            logger.info("PSF extraction mode with background not implemented yet.!!!")
+    else:
+        # case no background but still with aperture correction
+        if extraction_mode=='sum' or extraction_mode=='psf':
+            print(f"Correcting the spectrum by the finite aperture: {e_fraction * 100:.2f}%")
+            source_spe /= e_fraction
+        
     if source_spe is None and source_subcube is None:
         logger.error("Region not implemented yet, skipping cube %s" % cubefile)
         continue
@@ -294,6 +357,9 @@ for cubefile in muse_cubes:
         source_spe.info()
         source_spe.plot(title="Extracted spectrum for region %s" % region_file)
         plt.savefig("%s/%s%s_source_spe.png" % ((outdir, outcubename, outname)))
+        add_extraction_metadata(
+            source_spe, region_file, args.background, extraction_mode, e_fraction
+        )
         source_spe.primary_header["COMMENT"] = "Spectrum extracted from %s using mode: %s" % (region_file, args.mode)
         source_spe.write("%s/%s%s_sourcespec.fits" % (outdir, outcubename, outname))
     else:
@@ -312,6 +378,9 @@ for cubefile in muse_cubes:
             spectrum = source_spe[i]
             spectrum.plot(ax=ax)
             ax.text(0.5, 0.9, "Slice %d" % i, transform=ax.transAxes, ha="center")
+            add_extraction_metadata(
+                spectrum, region_file, args.background, extraction_mode, e_fraction
+            )
             spectrum.primary_header["COMMENT"] = "Spectrum extracted from %s using mode: %s" % (region_file, args.mode)
             spectrum.write("%s/%s%s_sourcespec_%d.fits" % (outdir, outcubename, outname, i))
         plt.tight_layout()
@@ -325,3 +394,6 @@ for cubefile in muse_cubes:
 
     if figure_comparison is not None:
         figure_comparison.savefig("%s/%s%sextraction_region.pdf" % (outdir, outcubename, outname))
+
+    # copy the region file to the output directory for reference
+    copy(region_file, f"{outdir}/{os.path.basename(region_file)}")
