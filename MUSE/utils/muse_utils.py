@@ -19,32 +19,6 @@ import sys
 from astropy.io import fits
 
 
-
-def moffat_eer(r, fwhm, beta):
-    """
-    Calculate the Encircled Energy Ratio (EER) of a Moffat profile.
-
-    Parameters
-    ----------
-    r : float or array
-        Aperture radius (same units as FWHM).
-    fwhm : float
-        Full Width at Half Maximum.
-    beta : float
-        Moffat beta parameter (must be > 1).
-
-    Returns
-    -------
-    eer : float or array
-        Fraction of total flux enclosed within radius r.
-    """
-    alpha = fwhm / (2 * np.sqrt(2**(1/beta) - 1))
-
-    eer = 1 - (1 + (r / alpha)**2)**(1 - beta)
-
-    return eer
-
-
 def region_to_aperture(region, wcs=None):
     """Convert region object to photutils.aperture.aperture_photometry object. The wcs object is needed only if the input regions are in sky coordinates.
 
