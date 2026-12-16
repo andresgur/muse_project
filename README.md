@@ -2,7 +2,7 @@
 
 These scripts were developed for [Gúrpide et al. 2022](https://ui.adsabs.harvard.edu/abs/2022A%26A...666A.100G/abstract) and have been regularly updated since then. They allow to extract useful information mainly from MUSE datacubes and images but there's also some functionality to extract fluxes from hst images and chandra PSF profiles. Scripts can be run from the command line. Run `python <script> -h ` to check the input variables and a small description of the script.
 
-## CHANDRA
+## CHANDRA (not up to date)
 marxsim_script.py --> Script to be run from the command line to simulate N PSFs based on a given chandra observation. Ciao and marx need to be properly setup before running the script. 
 
 check_extension.py --> Script to be run after marxsim_script.py has been run to analyse the output. Use python marxsim_script.py -h to obtain the available command line arguments
@@ -33,7 +33,16 @@ Correct cube from Galactic extinction (both Rv and EBV are optional. If not give
 ```
 python deredden_cube.py cube  -R Rv --ebv_gal EBV EBV_err
 ```
+Derededen a spectrum (corrects for foreground extinction using the [Cardelli et al. 1998](https://scixplorer.org/abs/1989ApJ...345..245C/abstract) extinction curve (with $R_V = 3.1$) based on Ha and Hb and the input theoretical Balmer decrement, and then corrects for extragalactic extinction using the [Calzetti et al. 2000](https://scixplorer.org/abs/2000ApJ...533..682C/abstract) extinction law (with $R_V$ = 4.0 by default).
+```
+python derreden_spectrum.py <spectrum.fits> --Rv 4.0 -s 1 -z 0.00176 -i 2.86 --EBV_gal 0.05 0.01
+```
 ### Utils
+
+Extract a spectrum from a list of cubes from a ds9 region file. Different modes are possibles: sum, sums up the fluxes, mean, takes the mean over the region, psf uses an optimal extraction algorithm (still experimental) and individual will extract a spectrum from each pixel in the region. For the 'sum' mode, a correction for the finite aperture can be provided with the --e_fraction (<=1) (note only relevant for the 'sum' mode).
+```
+python extract_spectrum.py <cubefiles> -r/--region <region.reg> -b/--background <background.reg> -o/--outdir <outdir> --psf <optional, fits file containing the wavelength dependent PSF> -e/--e_fraction 1 -m/--mode [sum, mean, psf, individual] --ext 2
+```
 Get the peak position and FWHM of a given ds9 region or entire image
 ```
 python get_image_peak.py <image> -r ds9regionfile.reg --psf [gaussian, moffat] --ext 1 --circular
@@ -57,6 +66,7 @@ Extraction regions             |  Radial averaged profiles
 :-------------------------:|:-------------------------:
 ![Extraction regions](images/OIII5007_HBETAratio_n_4_max_70.png)  |  ![Radial profile](images/OIII5007_HBETAratio_profile_4.png)
 
+
 ### Coordinate adjustment
 adjust_coordinates.py --> Runs a cross-correlation between an input reference image and the cube and estimates the offset needed to adjust the cube coordinates to the reference image (uses mpdaf estimate_coordinate_offset and adjust_coordinates)
 ```
@@ -68,8 +78,13 @@ H2diags.py --> Computes metallicity maps based on Pilyugin, L. S., & Grebel, E. 
 A config file is needed and optionally a BPT file to exclude non-H2 regions (currently defined as having an index >1). Otherwise the whole map is used
 python H2diags.py --config metal_config.py -bpt lineratios/bpt_diagrams_v2/BPT_2.fits or simply python H2diags.py --config metal_config.py 
 
-### Spectral extraction
-extract_spectrum.py --> Extracts a spectrum from a ds9 region file.
+Calculate the electron density from an input SII 6713/6731 ratio map (fits file) and either a fix temperature or a a SIII6132/SIII9069 ratio map (fits file as well) (note the extinction correction matters for this pair)
+```
+electron_density.py <SII6716_SII6731_ratio.fits> --temperature 10000 or SII6312_SII9069_ratio --ext 1 --outdir <outdir>
+```
+
+![Extraction regions](images/git_electron_density_tem_map.png) 
+
 
 
 cleanskyres.py --> Uses [ZAP](https://academic.oup.com/mnras/article/458/3/3210/2589286) to remove sky features. Make sure to mask your sources before hand! (with the -r option you can pass a ds9 with several regions to be masked, ideally you wan to mask bright and extended sources)
