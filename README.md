@@ -10,7 +10,7 @@ check_extension.py --> Script to be run after marxsim_script.py has been run to 
 ## HST
 aperture_photometry.py --> Script to retrieve magnitudes, fluxes from a given ds9 region (it automatically reads the necessary keywords from the header to perform the corrections). A finite aperture correction is needed for small PSFs. Background subtraction is also possible (must be added a second line in the ds9 region file).
 
-astro_corr.py --> Script to refine the astrometry of several HST images (more than one is possible, and the solution will be global to all of them) using the gaia catalogue. It uses tweakreg https://drizzlepac.readthedocs.io/en/latest/tweakreg.html.
+astro_corr.py --> Script to refine the astrometry of several HST images (more than one is possible, and the solution will be global to all of them) using the gaia catalogue. It uses [tweakreg(https://drizzlepac.readthedocs.io/en/latest/tweakreg.html)
 
 ## MUSE
 
@@ -68,9 +68,9 @@ Extraction regions             |  Radial averaged profiles
 
 
 ### Coordinate adjustment
-adjust_coordinates.py --> Runs a cross-correlation between an input reference image and the cube and estimates the offset needed to adjust the cube coordinates to the reference image (uses mpdaf estimate_coordinate_offset and adjust_coordinates)
+adjust_coordinates.py --> Runs a cross-correlation between an input reference image and the cube and estimates the offset needed to adjust the cube coordinates to the reference image (uses mpdaf [estimate_coordinate_offset](https://mpdaf.readthedocs.io/en/stable/api/mpdaf.obj.Image.html#mpdaf.obj.Image.estimate_coordinate_offset) and [adjust_coordinates](https://mpdaf.readthedocs.io/en/stable/api/mpdaf.obj.Image.html#mpdaf.obj.Image.adjust_coordinates)). The error after the adjusted is computed by looking at the centroids of stars common to both images after the correction. You can select how many of the brightest stars you want to use as well as the search radius (typically 0.5 arcminues i.e. ~MUSE FOV in WFM)
 ```
-python adjust_coordinates.py cube.fits --hst <ref image, typically HST>
+python adjust_coordinates.py cube.fits --hst <ref image, typically HST> -n/--nbright 5 -r/--radius 0.5 -c/-catalog gaia --create 
 ```
 ### Diagnostics
 
